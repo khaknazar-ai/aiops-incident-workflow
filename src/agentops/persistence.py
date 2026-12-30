@@ -2125,13 +2125,17 @@ class RunBudgetRepository:
         self.session.flush()
         return row
 
-    def recover_active_segment(self, run_id: UUID | str, *, now: datetime) -> RunBudgetRow:
+    def recover_active_segment(
+        self, run_id: UUID | str, *, now: datetime, charge: bool = True
+    ) -> RunBudgetRow:
+        """Close a lost worker's open segment, charging it unless no work was done."""
         row = self.require(run_id)
         if row.active_started_at is not None:
             started_at = _as_utc(row.active_started_at)
             if started_at is None:
                 raise PersistenceError("run budget active start time is invalid")
-            row.active_elapsed_seconds += max(0.0, (now - started_at).total_seconds())
+            if charge:
+                row.active_elapsed_seconds += max(0.0, (now - started_at).total_seconds())
             row.active_started_at = None
             row.updated_at = now
             self.session.flush()

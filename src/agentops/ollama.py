@@ -138,7 +138,7 @@ class LocalOllamaTransport:
 class OllamaClient:
     """One physical inference per call, with locally installed model digest pinning."""
 
-    CONTRACT = "ollama-chat-v12-native-hypothesis-vocabulary"
+    CONTRACT = "ollama-chat-v13-uniform-proposal-keys"
     MAX_REQUEST_BYTES = 131_072
 
     def __init__(

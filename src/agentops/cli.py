@@ -34,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="fake",
     )
     evaluate.add_argument("--seed", type=int, default=20260920)
+    evaluate.add_argument(
+        "--incidents",
+        choices=("canonical", "reference"),
+        default="canonical",
+        help="reference: incidents based on public outage reports (rule, graph or ollama mode)",
+    )
     evaluate.add_argument("--output", type=Path, required=True)
     demo = commands.add_parser("demo", help="run the deterministic local workflow demo")
     demo.add_argument(
@@ -62,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "evaluate":
-        run = run_evaluation(mode=args.mode, seed=args.seed)
+        run = run_evaluation(mode=args.mode, seed=args.seed, incidents=args.incidents)
         paths = write_reports(run, args.output)
         for path in paths:
             print(path)

@@ -125,6 +125,18 @@ def incident_task_instructions(task: str) -> str:
     return text
 
 
+# One key order for every proposal option, with the decision first. A provider that writes
+# keys in schema order would otherwise choose or exclude an option by its first key alone.
+_PROPOSAL_KEYS = (
+    "action_type",
+    "tool_name",
+    "arguments",
+    "risk_level",
+    "justification",
+    "evidence_ids",
+)
+
+
 def native_response_schema(task: str, response_model: type, context: dict | None = None) -> dict:
     """Expose the real read-tool argument requirements, not the loose union DTO alone."""
     from agentops.llm import RemediationProposal, ToolDecision
@@ -227,6 +239,7 @@ def native_response_schema(task: str, response_model: type, context: dict | None
                     },
                 }
             )
+            properties = {key: properties[key] for key in _PROPOSAL_KEYS}
         else:
             properties["purpose"] = {"type": "string"}
         variants.append(
@@ -246,6 +259,7 @@ def native_response_schema(task: str, response_model: type, context: dict | None
             "justification": schema["properties"]["justification"],
             "evidence_ids": schema["properties"]["evidence_ids"],
         }
+        properties = {key: properties[key] for key in _PROPOSAL_KEYS}
         variants.append(
             {
                 "type": "object",

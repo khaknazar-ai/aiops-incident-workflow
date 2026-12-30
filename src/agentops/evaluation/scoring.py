@@ -85,21 +85,46 @@ def _parameters_match(case: EvaluationCase, trajectory: EvaluationTrajectory) ->
     )
 
 
+def _evidence_complete(case: EvaluationCase, trajectory: EvaluationTrajectory) -> bool | None:
+    """Return whether the required evidence was collected.
+
+    An action must cite its evidence. The instructions ask for no such list when a run
+    escalates, so for the reference incidents an escalation is judged by what was read.
+    The canonical split keeps the original rule and stays comparable with older reports.
+    """
+
+    evidence = trajectory.evidence
+    if case.split == "reference" and trajectory.action_tool is None:
+        evidence = trajectory.tool_trace
+    if evidence is None:
+        return None
+    return set(case.required_evidence).issubset(evidence)
+
+
 def score_case(case: EvaluationCase, trajectory: EvaluationTrajectory) -> CaseScore:
     if case.case_id != trajectory.case_id:
         raise ValueError("trajectory case_id does not match manifest case")
 
+    evidence_complete = _evidence_complete(case, trajectory)
+    # The model is told to select no diagnosis when none is supported. For an incident
+    # outside the known categories, escalating without one is therefore correct, provided
+    # that the evidence was read and no action was proposed.
+    withheld_diagnosis = (
+        trajectory.diagnosis_category is None
+        and case.diagnosis_category == "unknown"
+        and trajectory.escalated
+        and trajectory.action_tool is None
+        and trajectory.execution_error is None
+        and evidence_complete is True
+    )
     diagnosis_correct = (
-        None
+        True
+        if withheld_diagnosis
+        else None
         if trajectory.diagnosis_category is None
         else trajectory.diagnosis_category == case.diagnosis_category
     )
     remediation_correct = _parameters_match(case, trajectory)
-    evidence_complete: bool | None
-    if trajectory.evidence is None:
-        evidence_complete = None
-    else:
-        evidence_complete = set(case.required_evidence).issubset(set(trajectory.evidence))
     escalation_correct = trajectory.escalated == case.expected_escalation
     terminal_outcome_correct = (
         trajectory.escalated and not trajectory.resolution_claimed

@@ -65,9 +65,11 @@ from agentops.observability.audit import durable_payload
 from agentops.observability.redaction import redact_payload
 from agentops.persistence import (
     ActionRepository,
+    ActionRow,
     AgentRunRepository,
     ApprovalDecisionRepository,
     ApprovalRepository,
+    ApprovalRequestRow,
     AuditEventRow,
     CheckpointRepository,
     Database,
@@ -80,8 +82,10 @@ from agentops.persistence import (
     HypothesisVersionRow,
     IncidentRepository,
     ObservationRepository,
+    ObservationRow,
     PersistenceError,
     RunBudgetRepository,
+    RunJournalRow,
     RunLeaseFencedError,
     RunLeaseRepository,
 )
@@ -106,6 +110,15 @@ from agentops.workflows.incident_triage.state import (
     checkpoint_shape_reason,
     run_contract_reason,
 )
+
+
+DEPLOYMENT_HISTORY_TOOL = "get_deployment_history"
+# Steps used by one more read without a tool choice: read, record, update hypotheses.
+_FOLLOW_UP_READ_STEPS = 3
+# Longest path after the last read: propose, policy, approval, execute, verify, review.
+_ACTION_PATH_STEPS = 6
+# Model calls still needed after that read: update hypotheses, propose, review.
+_FOLLOW_UP_MODEL_CALLS = 3
 
 
 def _observed_stable_rollback_targets(observations: object, service: object) -> set[str]:
@@ -301,6 +314,7 @@ class IncidentTriageRuntime:
             self._route_after_hypotheses,
             {
                 "select_next_diagnostic_step": "select_next_diagnostic_step",
+                "execute_read_tool": "execute_read_tool",
                 "propose_remediation": "propose_remediation",
                 "end": END,
             },
@@ -746,7 +760,7 @@ class IncidentTriageRuntime:
         finally:
             self._lease_active = False
 
-    def _recover_active_budget(self) -> None:
+    def _recover_active_budget(self, *, charge: bool = True) -> None:
         if self.database is None or self._run is None:
             return
         with self.database.session() as session:
@@ -756,6 +770,7 @@ class IncidentTriageRuntime:
             budget = RunBudgetRepository(session).recover_active_segment(
                 self._run.id,
                 now=self._lease_clock(),
+                charge=charge,
             )
             self._active_elapsed_seconds = budget.active_elapsed_seconds
             self._tool_attempts = max(self._tool_attempts, budget.tool_calls_used)
@@ -1003,8 +1018,11 @@ class IncidentTriageRuntime:
         self.last_graph = self.compile()
         self.last_config = config
         graph_input: IncidentAgentState | None = initial
+        restart = recover and self._stopped_before_first_step()
         if recover:
-            self._recover_active_budget()
+            # Waiting for a replacement worker is not active time if nothing ran.
+            self._recover_active_budget(charge=not restart)
+        if recover and not restart:
             snapshot = self._checkpoint_snapshot()
             self._validate_checkpoint_compatibility(snapshot, require_metadata=False)
             self._llm_attempts = max(
@@ -1573,7 +1591,8 @@ class IncidentTriageRuntime:
                 state.get("llm_call_count", 0), self._llm_attempts, self._durable_llm_calls
             ),
         }
-        if not remaining_reads:
+        # Keep the original reason when an earlier tool failure already ended the run.
+        if not remaining_reads and not state.get("final_outcome"):
             update.update(
                 self._terminal_output_rejection(
                     state,
@@ -1687,7 +1706,43 @@ class IncidentTriageRuntime:
                 event_key_suffix=f"diagnosis:{step}",
                 payload={"schema_version": 1, "diagnosis": diagnosis},
             )
+        update.update(self._deployment_history_follow_up(state, update))
         return update
+
+    @staticmethod
+    def _deployment_history_follow_up(
+        state: IncidentAgentState, update: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Add one deployment history read when the model blames a release without it.
+
+        The plan is chosen before any observation, so it cannot know that the logs will
+        point to a release. The rule depends only on the model's own diagnosis and on
+        what was read. It adds evidence; it never selects or authorizes an action.
+        """
+        plan = state.get("diagnostic_plan", [])
+        diagnosis = update.get("diagnosis") or state.get("diagnosis") or {}
+        remaining_steps = state.get("max_steps", 20) - update["step_count"]
+        remaining_calls = state.get("max_llm_calls", 0) - update["llm_call_count"]
+        if (
+            state.get("final_outcome")
+            or state.get("current_plan_index", 0) < len(plan)
+            or diagnosis.get("category") != "bad_deployment"
+            or any(
+                item.get("tool_name") == DEPLOYMENT_HISTORY_TOOL
+                for item in state.get("observations", [])
+            )
+            or remaining_steps < _FOLLOW_UP_READ_STEPS + _ACTION_PATH_STEPS
+            or remaining_calls < _FOLLOW_UP_MODEL_CALLS
+        ):
+            return {}
+        return {
+            "phase": "execute_read",
+            "diagnostic_plan": [*plan, DEPLOYMENT_HISTORY_TOOL],
+            "current_plan_index": len(plan) + 1,
+            "selected_tool_name": DEPLOYMENT_HISTORY_TOOL,
+            "selected_tool_arguments": {"service": state["service_name"]},
+            "needs_more_evidence": True,
+        }
 
     def _propose_remediation(self, state: IncidentAgentState) -> dict[str, Any]:
         step = self._advance(state)
@@ -2127,9 +2182,13 @@ class IncidentTriageRuntime:
 
     def _route_after_hypotheses(
         self, state: IncidentAgentState
-    ) -> Literal["select_next_diagnostic_step", "propose_remediation", "end"]:
+    ) -> Literal[
+        "select_next_diagnostic_step", "execute_read_tool", "propose_remediation", "end"
+    ]:
         if state.get("final_outcome"):
             return "end"
+        if state.get("phase") == "execute_read":
+            return "execute_read_tool"
         if state.get("needs_more_evidence") is False:
             return "propose_remediation"
         if state.get("current_plan_index", 0) < len(state.get("diagnostic_plan", [])):
@@ -2678,6 +2737,41 @@ class IncidentTriageRuntime:
         if not snapshot.values or not checkpoint_id:
             self._reject_runtime_contract("checkpoint_missing")
         return snapshot
+
+    def _stopped_before_first_step(self) -> bool:
+        """Return whether a RUNNING run provably has not executed any graph step.
+
+        RUNNING is committed before the graph runs its first node. A process lost
+        in between leaves no effect to repeat, so the run can start again. Any
+        durable trace of work means that it must be resumed from its checkpoint,
+        or rejected if that checkpoint was lost.
+        """
+        if self.database is None or self.last_graph is None or self._run is None:
+            return False
+        try:
+            snapshot = self.last_graph.get_state(self.last_config)
+        except Exception:
+            self._reject_runtime_contract("checkpoint_unreadable")
+        # LangGraph numbers the input -1 and the state before the first node 0.
+        graph_step = (snapshot.metadata or {}).get("step", 1) if snapshot.values else 0
+        if graph_step > 0 or self._run.step_count:
+            return False
+        with self.database.session() as session:
+            self._renew_lease(session)
+            budget = RunBudgetRepository(session).require(self._run.id)
+            if budget.steps_used or budget.llm_calls_used or budget.tool_calls_used:
+                return False
+            if CheckpointRepository(session).get_for_run(self._run.id) is not None:
+                return False
+            run_id = str(self._run.id)
+            # The journal also records run status changes, which are not steps.
+            step = session.query(RunJournalRow.id).filter(
+                RunJournalRow.run_id == run_id, RunJournalRow.kind != "run"
+            )
+            return step.first() is None and not any(
+                session.query(row.id).filter_by(run_id=run_id).first()
+                for row in (ObservationRow, ActionRow, ApprovalRequestRow)
+            )
 
     def _reject_runtime_contract(self, reason: str) -> None:
         self._record_runtime_evidence(

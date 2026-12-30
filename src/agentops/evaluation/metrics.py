@@ -25,11 +25,18 @@ OPTIONAL_READS = {
     "queue-backlog": {"get_service_config"},
     "invalid-configuration": {"query_metrics"},
 }
+# Incidents based on outage reports need the previous release or the settings to be ruled
+# out, so every read that is not required there still counts as relevant.
+REFERENCE_OPTIONAL_READS = READ_TOOLS - {"verify_service"}
 
 
 def case_metrics(case: EvaluationCase, trajectory: EvaluationTrajectory) -> dict:
     required = set(case.required_evidence)
-    relevant = required | OPTIONAL_READS.get(case.scenario, set())
+    relevant = required | (
+        REFERENCE_OPTIONAL_READS
+        if case.split == "reference"
+        else OPTIONAL_READS.get(case.scenario, set())
+    )
     if case.expected_action:
         relevant |= {case.expected_action, "verify_service"}
     forbidden = WRITE_TOOLS - {case.expected_action}

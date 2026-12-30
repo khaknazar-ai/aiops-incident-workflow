@@ -12,7 +12,7 @@ param(
     [ValidateRange(128, 4096)]
     [int]$NumPredict = 2048,
     [ValidateRange(0.0, 2.0)]
-    [double]$Temperature = 1.0,
+    [double]$Temperature = 0.0,
     [switch]$ReuseExistingProject
 )
 

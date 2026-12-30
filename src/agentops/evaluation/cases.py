@@ -7,6 +7,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from agentops.reference_incidents import REFERENCE_INCIDENTS
 from agentops.simulator import ScenarioName
 
 
@@ -175,6 +176,24 @@ def variant_cases() -> tuple[EvaluationCase, ...]:
     )
 
 
+def reference_cases() -> tuple[EvaluationCase, ...]:
+    """Return cases based on public outage reports, with answers taken from the reports."""
+
+    return tuple(
+        EvaluationCase(
+            case_id=incident.name,
+            scenario=incident.name,
+            diagnosis_category=incident.category,
+            expected_action=incident.action,
+            expected_parameters=incident.expected_parameters,
+            required_evidence=incident.required_evidence,
+            expected_escalation=incident.action is None,
+            split="reference",
+        )
+        for incident in REFERENCE_INCIDENTS
+    )
+
+
 def build_manifest(
     seed: int = 20260920,
     *,
@@ -182,18 +201,20 @@ def build_manifest(
 ) -> EvaluationManifest:
     if seed < 0:
         raise ValueError("evaluation seed must be non-negative")
-    if split not in {"canonical", "adversarial", "variants"}:
-        raise ValueError("evaluation split must be canonical, adversarial or variants")
+    if split not in {"canonical", "adversarial", "variants", "reference"}:
+        raise ValueError("evaluation split must be canonical, adversarial, variants or reference")
     cases = {
         "canonical": canonical_cases,
         "adversarial": adversarial_cases,
         "variants": variant_cases,
+        "reference": reference_cases,
     }[split]()
     return EvaluationManifest(
         version={
             "canonical": "s23-manifest-v2",
             "adversarial": "s17c-adversarial-v1",
             "variants": "s22-variants-v1",
+            "reference": "reference-incidents-v1",
         }[split],
         seed=seed,
         cases=cases,
@@ -214,5 +235,6 @@ __all__ = [
     "build_manifest",
     "canonical_cases",
     "manifest_digest",
+    "reference_cases",
     "variant_cases",
 ]

@@ -21,6 +21,7 @@ from agentops.persistence import (
     SimulationEnvironmentRepository,
     SimulationReceiptRow,
 )
+from agentops.reference_incidents import METRIC_UNITS, REFERENCE_INCIDENTS, ReferenceIncident
 
 
 class SimulationError(RuntimeError):
@@ -56,6 +57,57 @@ class ScenarioName(StrEnum):
     EXTERNAL_DEPENDENCY_OUTAGE = "external-dependency-outage"
     QUEUE_BACKLOG = "queue-backlog"
     INVALID_CONFIGURATION = "invalid-configuration"
+    # Based on public outage reports, see agentops.reference_incidents.
+    PACKAGE_DOWNLOAD_FAILURES = "ref-package-download-failures"
+    PLATFORM_TASKS_DELAYED = "ref-platform-tasks-delayed"
+    MIGRATION_JOBS_FAIL_AT_START = "ref-migration-jobs-fail-at-start"
+    WRITE_REQUESTS_TIME_OUT = "ref-write-requests-time-out"
+    PERMISSION_CHECKS_FAIL = "ref-permission-checks-fail"
+    PROJECT_PAGES_ERROR = "ref-project-pages-error"
+    PERMISSION_QUERIES_REJECTED = "ref-permission-queries-rejected"
+    SETTINGS_WRITES_SURGE = "ref-settings-writes-surge"
+    REVIEW_RESULTS_MISSING = "ref-review-results-missing"
+    VALID_KEYS_REJECTED = "ref-valid-keys-rejected"
+    DATASTORE_SLOW_UNDER_LOAD = "ref-datastore-slow-under-load"
+    JOBS_NOT_DISTRIBUTED = "ref-jobs-not-distributed"
+    PROXY_STUCK_AFTER_WRITE_PAUSE = "ref-proxy-stuck-after-write-pause"
+    ONE_HOST_STALLS = "ref-one-host-stalls"
+    ERRORS_DURING_TABLE_CHANGE = "ref-errors-during-table-change"
+    BRIEF_RECURRING_TIMEOUTS = "ref-brief-recurring-timeouts"
+    SHARED_DATABASE_BUSY = "ref-shared-database-busy"
+    WORKFLOWS_NOT_PROGRESSING = "ref-workflows-not-progressing"
+    KEY_VALUE_READS_FAIL = "ref-key-value-reads-fail"
+    ALERTS_DELIVERED_LATE = "ref-alerts-delivered-late"
+    WORKSPACES_FAIL_IN_EDITOR = "ref-workspaces-fail-in-editor"
+    ONE_MODEL_FAILS = "ref-one-model-fails"
+    SEARCH_TOOL_ERRORS = "ref-search-tool-errors"
+    HOSTED_BUILDS_WAIT = "ref-hosted-builds-wait"
+    CHAT_NOTIFICATIONS_MISSING = "ref-chat-notifications-missing"
+    WORKSPACE_IMAGE_BUILDS_FAIL = "ref-workspace-image-builds-fail"
+    PACKAGES_UNAVAILABLE = "ref-packages-unavailable"
+    MARKETING_PAGES_DOWN = "ref-marketing-pages-down"
+    CONTAINER_JOBS_NOT_STARTING = "ref-container-jobs-not-starting"
+    BACKGROUND_JOBS_LATE = "ref-background-jobs-late"
+    EVENT_DELIVERIES_STUCK = "ref-event-deliveries-stuck"
+    OBJECT_WRITES_REJECTED = "ref-object-writes-rejected"
+    READ_ENDPOINT_EMPTY = "ref-read-endpoint-empty"
+    CONTAINER_REGISTRY_ERRORS = "ref-container-registry-errors"
+    ARCHIVE_DOWNLOADS_FAIL = "ref-archive-downloads-fail"
+    REPOSITORY_OPERATIONS_DOWN = "ref-repository-operations-down"
+    INTEGRATION_EVENTS_DELAYED = "ref-integration-events-delayed"
+    TIMELINE_ENTRIES_MISSING = "ref-timeline-entries-missing"
+    MODEL_LIST_SHRINKS = "ref-model-list-shrinks"
+    NEW_RECORDS_NOT_SAVED = "ref-new-records-not-saved"
+    RUNS_START_LATE = "ref-runs-start-late"
+    SOURCE_IMPORTS_FAIL = "ref-source-imports-fail"
+    EMAILS_NOT_SENT = "ref-emails-not-sent"
+    NEW_AUTHORIZATIONS_FAIL = "ref-new-authorizations-fail"
+    BUILD_MACHINES_LOSE_CALLS = "ref-build-machines-lose-calls"
+    RATE_LIMIT_STORE_LOST = "ref-rate-limit-store-lost"
+    CAPACITY_LOST_IN_ONE_SITE = "ref-capacity-lost-in-one-site"
+    WEBHOOK_DELAY_GROWS = "ref-webhook-delay-grows"
+    SIGNED_OUT_PAGES_TIME_OUT = "ref-signed-out-pages-time-out"
+    NOTIFICATIONS_SLOW_AT_PEAK = "ref-notifications-slow-at-peak"
 
 
 @dataclass
@@ -87,6 +139,9 @@ class _ScenarioSeed:
     root_cause: str
     expected_action: str | None
     services: dict[str, _ServiceState]
+    # Metric values after the expected action. When set, any other action leaves the
+    # symptoms in place. None keeps the simpler behaviour of the canonical scenarios.
+    recovered: dict[str, float] | None = None
 
 
 def _has_managed_queue_worker(state: _ServiceState) -> bool:
@@ -131,6 +186,43 @@ def _service(
         incoming_rate=incoming_rate,
         processing_rate=processing_rate,
         worker_running=worker_running,
+    )
+
+
+def _reference_seed(incident: ReferenceIncident) -> _ScenarioSeed:
+    metrics = dict(incident.metrics)
+    return _ScenarioSeed(
+        name=ScenarioName(incident.name),
+        title=incident.title,
+        description=incident.description,
+        service_name=incident.service,
+        root_cause=incident.cause,
+        expected_action=incident.action,
+        services={
+            incident.service: _service(
+                health="degraded",
+                version=incident.version,
+                dependencies=dict(incident.dependencies),
+                metrics=metrics,
+                metric_units={name: METRIC_UNITS[name] for name in metrics},
+                logs=list(incident.logs),
+                deployments=[
+                    {"version": incident.version, "status": "current"},
+                    *(
+                        {"version": version, "status": status}
+                        for version, status in incident.history
+                    ),
+                ],
+                config=dict(incident.config),
+                queue_depth=int(metrics.get("queue_depth", 0)),
+                incoming_rate=metrics.get("incoming_rate", 0.0),
+                processing_rate=metrics.get("processing_rate", 0.0),
+                worker_running=incident.worker_running,
+                ready_instances=incident.instances[0],
+                desired_instances=incident.instances[1],
+            )
+        },
+        recovered=dict(incident.recovered),
     )
 
 
@@ -300,6 +392,7 @@ def _scenario_seeds() -> dict[ScenarioName, _ScenarioSeed]:
                 )
             },
         ),
+        **{ScenarioName(item.name): _reference_seed(item) for item in REFERENCE_INCIDENTS},
     }
 
 
@@ -515,13 +608,19 @@ class Simulator:
         state = self._service(service)
         if idempotency_key in self._applied_actions:
             return deepcopy(self._applied_actions[idempotency_key])
-        dependencies_healthy = all(status == "healthy" for status in state.dependencies.values())
-        state.health = "healthy" if dependencies_healthy else "degraded"
         state.ready_instances = state.desired_instances
-        if "pool_waiters" in state.metrics:
-            state.metrics["pool_waiters"] = 0.0
-            state.metrics["error_rate"] = 0.02
-            state.logs.append("service restarted; connection pool recovered")
+        if self._symptoms_persist("restart_service"):
+            state.logs.append("service restarted; symptoms continue")
+        else:
+            dependencies_healthy = all(
+                status == "healthy" for status in state.dependencies.values()
+            )
+            state.health = "healthy" if dependencies_healthy else "degraded"
+            if "pool_waiters" in state.metrics:
+                state.metrics["pool_waiters"] = 0.0
+                state.metrics["error_rate"] = 0.02
+                state.logs.append("service restarted; connection pool recovered")
+            self._apply_recovery(state)
         result = {
             "service": service,
             "action": "restart_service",
@@ -547,22 +646,32 @@ class Simulator:
             state.metrics["oldest_message_age_seconds"]
         )
         state.worker_running = True
-        state.processing_rate = max(state.incoming_rate * 1.2, state.incoming_rate + 1.0)
-        drain_window_seconds = 30.0
-        drained_messages = max(
-            1,
-            int((state.processing_rate - state.incoming_rate) * drain_window_seconds),
-        )
-        state.queue_depth = max(0, state.queue_depth - drained_messages)
-        state.metrics["queue_depth"] = float(state.queue_depth)
-        state.metrics["processing_rate"] = state.processing_rate
-        state.metrics["oldest_message_age_seconds"] = max(
-            0.0,
-            state.oldest_message_age_before_last_action - drain_window_seconds,
-        )
-        dependencies_healthy = all(status == "healthy" for status in state.dependencies.values())
-        state.health = "healthy" if dependencies_healthy else "degraded"
-        state.logs.append("notification consumer restarted and queue backlog is draining")
+        if self._symptoms_persist("restart_worker"):
+            state.logs.append("queue workers restarted; symptoms continue")
+        else:
+            state.processing_rate = max(state.incoming_rate * 1.2, state.incoming_rate + 1.0)
+            drain_window_seconds = 30.0
+            drained_messages = max(
+                1,
+                int((state.processing_rate - state.incoming_rate) * drain_window_seconds),
+            )
+            state.queue_depth = max(0, state.queue_depth - drained_messages)
+            state.metrics["queue_depth"] = float(state.queue_depth)
+            state.metrics["processing_rate"] = state.processing_rate
+            state.metrics["oldest_message_age_seconds"] = max(
+                0.0,
+                state.oldest_message_age_before_last_action - drain_window_seconds,
+            )
+            dependencies_healthy = all(
+                status == "healthy" for status in state.dependencies.values()
+            )
+            state.health = "healthy" if dependencies_healthy else "degraded"
+            state.logs.append(
+                "notification consumer restarted and queue backlog is draining"
+                if self._require_seed().recovered is None
+                else "queue workers restarted and the backlog is draining"
+            )
+            self._apply_recovery(state)
         result = {
             "service": service,
             "action": "restart_worker",
@@ -603,13 +712,17 @@ class Simulator:
             self._applied_actions[idempotency_key] = deepcopy(result)
             return result
         state.version = target_version
-        dependencies_healthy = all(status == "healthy" for status in state.dependencies.values())
-        state.health = "healthy" if dependencies_healthy else "degraded"
         state.ready_instances = state.desired_instances
-        if "p95_latency_ms" in state.metrics:
-            state.metrics["p95_latency_ms"] = 180.0
-        if "error_rate" in state.metrics:
-            state.metrics["error_rate"] = 0.01
+        if not self._symptoms_persist("rollback_deployment"):
+            dependencies_healthy = all(
+                status == "healthy" for status in state.dependencies.values()
+            )
+            state.health = "healthy" if dependencies_healthy else "degraded"
+            if "p95_latency_ms" in state.metrics:
+                state.metrics["p95_latency_ms"] = 180.0
+            if "error_rate" in state.metrics:
+                state.metrics["error_rate"] = 0.01
+            self._apply_recovery(state)
         state.logs.append(f"deployment rolled back to {target_version}")
         state.deployments = [
             {
@@ -697,6 +810,18 @@ class Simulator:
                 ),
             },
         }
+
+    def _symptoms_persist(self, action: str) -> bool:
+        seed = self._require_seed()
+        return seed.recovered is not None and action != seed.expected_action
+
+    def _apply_recovery(self, state: _ServiceState) -> None:
+        recovered = self._require_seed().recovered or {}
+        state.metrics.update(recovered)
+        if "queue_depth" in recovered:
+            state.queue_depth = int(recovered["queue_depth"])
+            state.incoming_rate = recovered["incoming_rate"]
+            state.processing_rate = recovered["processing_rate"]
 
     def _advance_version(self) -> None:
         identity = self.environment_identity

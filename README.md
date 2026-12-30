@@ -7,9 +7,17 @@ require review and may be inaccurate.
 
 ## Setup and launch
 
-Use Python 3.11 or 3.12, PowerShell, Docker Engine and a locally installed Ollama
-model. The `postgres:16-alpine` and `redis:7-alpine` images must be present;
-ports 8001, 55432 and 56379 must be free.
+This needs Windows, Python 3.11 or 3.12, Docker Desktop and [Ollama](https://ollama.com). Ports 8001,
+55432 and 56379 must be free. Download the two images and the model once; the start file never
+downloads anything itself:
+
+```powershell
+docker pull postgres:16-alpine
+docker pull redis:7-alpine
+ollama pull qwen3.8:27b-q4_K_M
+```
+
+Install the application in the project folder:
 
 ```powershell
 python -m venv .venv
@@ -17,13 +25,30 @@ $py = '.\.venv\Scripts\python.exe'
 & $py -m pip install --require-hashes --no-deps -r requirements-installer.lock
 & $py -m pip install -r requirements-runtime.lock
 & $py -m pip install --require-hashes --no-deps -r requirements-build.lock
-& $py -m pip install --no-deps --no-build-isolation .
+& $py -m pip install --no-deps --no-build-isolation -e .
+```
+
+Then double-click `start-aiops.cmd`. It starts Docker Desktop and Ollama if they are off, prepares the
+database, starts the application without extra windows and opens the dashboard. The window can copy
+the sign-in key to the clipboard. `stop-aiops.cmd` closes everything that the start file opened and
+keeps the data; Docker or Ollama that was already on stays on. Logs are in `output\app`.
+
+The first start creates a local project with `qwen3.8:27b-q4_K_M`. For another installed model run
+`.\start-aiops.cmd -Model 'name'` the first time. The 27B model gave the best
+[measured results](#incidents-based-on-real-outages) and needs about 18 GB of graphics memory.
+
+### Start the parts by hand
+
+If PowerShell refuses to run scripts, first run `Set-ExecutionPolicy -Scope Process Bypass` in that window.
+
+```powershell
 .\ollama-local.ps1 models
-.\ollama-local.ps1 infra -Model 'qwen3.5:9b-q4_K_M'
+.\ollama-local.ps1 infra -Model 'qwen3.8:27b-q4_K_M'
 .\ollama-local.ps1 migrate
 ```
 
-Select an exact installed model name shown by `models`. In three separate
+Select an exact installed model name shown by `models`. The model is fixed for a local project; the
+default temperature is 0. For a saved project use `infra -ReuseExistingProject`. In three separate
 PowerShell windows run, respectively:
 
 ```powershell
@@ -46,18 +71,72 @@ The project database volume is preserved.
 replace `approve` with `reject` to demonstrate rejection. Both use fresh
 in-memory simulator state and do not call Ollama. The UI supports saved reports.
 
-For the previous source package, a fresh SQLite migration and HTTP startup
-check returned 200 for health, readiness and the sign-in page, using existing
-Python dependencies. This is a local startup check, not a measure of model
-accuracy or a production deployment.
+## Incidents based on real outages
+
+Besides the five basic scenarios, the simulator has 50 incidents based on public outage reports.
+The cause and the correct reaction come from the reports; service names, logs and most numbers are
+invented. [The list](docs/reference-incidents.md) gives the source of every incident, the rules for
+choosing the answers and the known limits.
+
+```powershell
+& $py -B -m agentops.cli evaluate --mode graph --incidents reference --output reports\reference
+```
+
+Local models on these 50 incidents (one run each, thinking off, approvals given automatically). The
+runs used the evaluation path of `evaluate --mode ollama --incidents reference`:
+
+| Model | Passed | Correct diagnosis (43 possible) | Correct action (15 needed) | Wrong action proposed | Stopped by an invalid answer | Seconds per case |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen3.8:27b-q4_K_M`, temperature 0 | 36 | 36 | 13 | 2 | 8 | 50 |
+| `qwen4:35b-a3b-q4_K_M`, temperature 0 | 22 | 32 | 7 | 3 | 19 | 18 |
+| `qwen3.5:9b-q4_K_M`, temperature 0 | 11 | 24 | 3 | 5 | 10 | 20 |
+| `qwen3.5:9b-q4_K_M`, temperature 1.0 | 11 | 29 | 7 | 6 | 14 | 18 |
+
+The 27B model passed clearly more cases than the others. No model is accurate enough to act without
+a person's approval: the wrong actions were carried out in the simulator because every approval was
+given automatically. All of them failed verification and were escalated, and none bypassed the
+approval step. A run stopped by an invalid answer ends with a person and without an action.
+
+An earlier comparison passed 23, 12, 11 and 8 cases in the same order. Two workflow faults were fixed
+after it:
+
+- The options of the proposal answer listed their keys in a different order: an action started with
+  `tool_name`, an escalation with `action_type`. A model that writes keys in the given order could
+  exclude every action with its first word. All options now use one order. With the 27B model this
+  changed 0 of 33 correct rollbacks to 11 of 11.
+- The plan is chosen before any evidence is read. If the investigation blames a release and the
+  deployment history was not read, the workflow now reads it before the proposal, if the
+  limits allow. Without the history it does not offer a rollback.
+
+Limits:
+
+- The faults were found on the 12 incidents caused by a release, and most of the gain is there. On the
+  other 38 incidents the results changed from 23 to 24 (27B), 12 to 16 (35B), 10 to 11 and 8 to 8 (9B).
+  On these 38 alone the lead of 27B over 35B (24 to 16) is not certain.
+- The correct result is to escalate in 35 of the 50 incidents.
+- Each run was allowed 600 s instead of the default 90 s; the slowest took 70 s.
+- Repeated runs can differ even at temperature 0, so small differences are not meaningful.
+
+## Tests
+
+```powershell
+& $py -m pip install "pytest>=8,<10"
+& $py -m pytest tests/unit tests/evaluation
+& $py -m pytest
+```
+
+The first test command takes under a minute. The full suite includes process
+crashes and can take over 20 minutes. Neither needs Ollama. Without a disposable
+PostgreSQL database in `AGENTOPS_TEST_POSTGRES_URL`, 27 tests are skipped.
 
 ## Measured local results
 
 | Check | Result | Scope |
 | --- | --- | --- |
-| Focused tests | 42 passed | Local adapter, incident creation, CLI, usage and reports |
+| Automated tests | 1047 passed | Full suite on Windows with a disposable PostgreSQL 16 database |
 | Offline evaluation | 5 / 5 cases passed | Deterministic simulator; no Ollama calls |
-| Ollama investigation | 16.656 s active, 9 model calls | One Qwen 3.5 9B configuration-fault case; safe escalation |
+| Offline evaluation, real-outage incidents | 8 / 50 cases passed | Fixed keyword rules written for the five basic scenarios; no Ollama calls |
+| Ollama investigation, earlier revision | 16.656 s active, 9 model calls | One Qwen 3.5 9B configuration-fault case; safe escalation |
 | API read latency | 2.986 ms median | 15 local requests; deterministic provider, not LLM latency |
 
 The Ollama investigation included one rejected intermediate hypothesis before
@@ -66,6 +145,21 @@ passed 4 / 5; a later change addressed the failed configuration case in a
 separate run. These small samples do not establish general model accuracy.
 Application cold-start time and typical latency of an individual model response
 have not been measured here.
+
+## Recovery and known limits
+
+A replacement worker continues a run from its last checkpoint. If the previous
+worker was lost before the first step, the run starts again. A run whose
+checkpoint is missing after real work is rejected, so that an action is not
+repeated.
+
+- With Ollama, a lost worker's command is retried after about 11.5 minutes.
+  That wait counts as active time once a step has run, so a run interrupted
+  in the middle exceeds its 10-minute limit and ends as `BLOCKED`.
+- A blocked run keeps its simulated environment reserved.
+- After five failed attempts a run stays `RUNNING` with its environment
+  reserved, and cancelling it no longer has any effect.
+- A run created through the API without an environment cannot be executed.
 
 ## Main libraries
 

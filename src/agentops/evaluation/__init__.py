@@ -9,6 +9,7 @@ from .cases import (
     build_manifest,
     canonical_cases,
     manifest_digest,
+    reference_cases,
     variant_cases,
 )
 from .durable import run_durable_graph_trajectory
@@ -31,6 +32,7 @@ __all__ = [
     "execute_approved_proposal",
     "canonical_cases",
     "manifest_digest",
+    "reference_cases",
     "run_adversarial_case",
     "run_durable_graph_trajectory",
     "run_evaluation",

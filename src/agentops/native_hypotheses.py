@@ -172,8 +172,10 @@ class HypothesisProjection:
         diagnosis_evidence = schema["properties"]["diagnosis_evidence_refs"]
         diagnosis_evidence["uniqueItems"] = True
         diagnosis_evidence["items"]["enum"] = sorted(self.observed_tools)
-        for field in ("cause_fact", "effect_fact"):
-            properties[field]["enum"] = list(self.facts)
+        if self.facts:
+            # An empty enum is invalid for some models; maxItems below already allows none.
+            for field in ("cause_fact", "effect_fact"):
+                properties[field]["enum"] = list(self.facts)
         properties["existing"] = {"enum": [None, *self.previous]}
         if len(self.facts) < 2:
             schema["properties"]["hypotheses"]["maxItems"] = 0

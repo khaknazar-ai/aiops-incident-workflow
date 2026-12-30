@@ -1704,11 +1704,22 @@ def create_app(
         except ValueError:
             request_key = str(uuid4())
         csrf = html.escape(request.state.browser_session.csrf_token, quote=True)
-        options = "".join(
-            f'<option value="{scenario.value}"'
-            f"{' selected' if scenario.value == values.get('scenario') else ''}>"
-            f"{html.escape(scenario.value.replace('-', ' ').capitalize())}</option>"
-            for scenario in ScenarioName
+
+        def scenario_options(*, reference: bool) -> str:
+            return "".join(
+                f'<option value="{scenario.value}"'
+                f"{' selected' if scenario.value == values.get('scenario') else ''}>"
+                f"{html.escape(label.replace('-', ' ').capitalize())}</option>"
+                for scenario in ScenarioName
+                if (label := scenario.value.removeprefix("ref-"))
+                and scenario.value.startswith("ref-") is reference
+            )
+
+        options = (
+            scenario_options(reference=False)
+            + '<optgroup label="Based on public outage reports">'
+            + scenario_options(reference=True)
+            + "</optgroup>"
         )
         feedback = f'<p class="notice" role="alert">{html.escape(error)}</p>' if error else ""
         body = (
