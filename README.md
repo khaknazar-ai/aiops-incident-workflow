@@ -7,7 +7,7 @@ require review and may be inaccurate.
 
 A person sees the exact parameters of every risky action before it can run:
 
-![Two approved actions: a service restart and a rollback to v4.11.3, each with its exact parameters](screenshots/03-approvals.png)
+![A pending request to restart a worker, with its exact parameters, the evidence and the buttons to approve or reject it](screenshots/03-approvals.png)
 
 One investigation by a local 27B model, from the cause to the checked repair:
 
