@@ -5,6 +5,18 @@ tools, approval of risky actions, verification and a compact browser interface.
 Infrastructure actions operate on simulated services. Model recommendations
 require review and may be inaccurate.
 
+A person sees the exact parameters of every risky action before it can run:
+
+![Two approved actions: a service restart and a rollback to v4.11.3, each with its exact parameters](screenshots/03-approvals.png)
+
+One investigation by a local 27B model, from the cause to the checked repair:
+
+| Cause and proposal, then a pause for approval | Rollback after approval, then verification |
+| --- | --- |
+| ![The timeline names release v4.12.0 as the likely cause and stops at "waiting for approval"](screenshots/04-cause-and-proposal.png) | ![After approval the timeline shows the rollback, a passed verification and a resolved outcome](screenshots/05-action-and-check.png) |
+
+More screens are in [screenshots](screenshots).
+
 ## Setup and launch
 
 This needs Windows, Python 3.11 or 3.12, Docker Desktop and [Ollama](https://ollama.com). Ports 8001,
