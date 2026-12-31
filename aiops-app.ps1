@@ -107,9 +107,8 @@ function Stop-Everything([object]$State) {
             Write-Host "  The database did not stop: see $logs" -ForegroundColor Yellow
         }
     }
-    if ($project -and (Test-Url "$ollamaUrl/api/version")) {
-        $null = Invoke-Native 'ollama' @('stop', [string]$project.model)
-    }
+    # An Ollama that was already on may serve other programs, so its models are left alone.
+    # It unloads an unused model by itself after a few minutes.
     if ($State.ollama) { Write-Step 'Stopping Ollama'; Stop-Own $State.ollama }
     if ($State.docker_started -and (Test-Docker)) {
         if ((Invoke-Native 'docker' @('ps', '--quiet')).Output.Count -eq 0) {
