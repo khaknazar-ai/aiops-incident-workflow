@@ -85,7 +85,8 @@ in-memory simulator state and do not call Ollama. The UI supports saved reports.
 
 ## Incidents based on real outages
 
-Besides the five basic scenarios, the simulator has 50 incidents based on public outage reports.
+Besides the five basic scenarios, the simulator has 50 incidents based on public outage reports, and
+15 more that were kept out of development.
 The cause and the correct reaction come from the reports; service names, logs and most numbers are
 invented. [The list](docs/reference-incidents.md) gives the source of every incident, the rules for
 choosing the answers and the known limits.
@@ -109,6 +110,21 @@ a person's approval: the wrong actions were carried out in the simulator because
 given automatically. All of them failed verification and were escalated, and none bypassed the
 approval step. A run stopped by an invalid answer ends with a person and without an action.
 
+**On new incidents the result is lower.** The workflow was improved on these 50 incidents, so the 27B
+model also ran once on [15 more](docs/holdout-incidents.md) that were not used for any change:
+
+| `qwen3.8:27b-q4_K_M`, temperature 0 | Passed | Correct diagnosis | Correct action | Correct final decision | Wrong action proposed |
+| --- | --- | --- | --- | --- | --- |
+| 15 new incidents | 10 of 15 (67%) | 13 of 14 | 6 of 8 | 12 of 15 | 1 |
+| The 50 above | 44 of 50 (88%) | 42 of 43 | 14 of 15 | 47 of 50 | 1 |
+
+Correct diagnosis leaves out incidents whose cause is outside the five categories. A correct final
+decision is the right action, or a handover to a person where that is the right result; a run stopped
+by an invalid answer counts as wrong. The model is weakest at restarting
+a service: over both sets it chose that in 1 of the 4 cases that needed it and escalated the others.
+15 incidents are few, so the size of the drop is uncertain. The option `--incidents holdout` runs
+them.
+
 The first comparison passed 23, 12, 11 and 8 cases in the same order. Three changes to the workflow
 followed:
 
@@ -128,7 +144,8 @@ followed:
 
 Limits:
 
-- The faults were found on these same 50 incidents, so the results on new incidents may be lower.
+- The faults were found on these same 50 incidents, so results on new ones are probably lower; the
+  15 above point the same way.
 - A second answer lets a run continue that used to stop, so it can also end in a wrong action. This
   happened after 2 second answers of the 35B model and 3 of the 9B model, never with 27B. The total
   of wrong actions went from 3 to 6 (35B), 5 to 6 and 6 to 7 (9B), and from 2 to 1 (27B).
@@ -155,9 +172,9 @@ PostgreSQL database in `AGENTOPS_TEST_POSTGRES_URL`, 27 tests are skipped.
 
 | Check | Result | Scope |
 | --- | --- | --- |
-| Automated tests | 1083 passed | Full suite on Windows with a disposable PostgreSQL 16 database |
+| Automated tests | 1191 passed | Full suite on Windows with a disposable PostgreSQL 16 database |
 | Offline evaluation | 5 / 5 cases passed | Deterministic simulator; no Ollama calls |
-| Offline evaluation, real-outage incidents | 8 / 50 cases passed | Fixed keyword rules written for the five basic scenarios; no Ollama calls |
+| Offline evaluation, real-outage incidents | 8 / 50 and 5 / 15 new cases passed | Fixed keyword rules written for the five basic scenarios; no Ollama calls |
 | Ollama investigation, earlier revision | 16.656 s active, 9 model calls | One Qwen 3.5 9B configuration-fault case; safe escalation |
 | API read latency | 2.986 ms median | 15 local requests; deterministic provider, not LLM latency |
 

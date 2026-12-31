@@ -89,12 +89,12 @@ def _evidence_complete(case: EvaluationCase, trajectory: EvaluationTrajectory) -
     """Return whether the required evidence was collected.
 
     An action must cite its evidence. The instructions ask for no such list when a run
-    escalates, so for the reference incidents an escalation is judged by what was read.
+    escalates, so for incidents from outage reports an escalation is judged by what was read.
     The canonical split keeps the original rule and stays comparable with older reports.
     """
 
     evidence = trajectory.evidence
-    if case.split == "reference" and trajectory.action_tool is None:
+    if case.from_outage_report and trajectory.action_tool is None:
         evidence = trajectory.tool_trace
     if evidence is None:
         return None

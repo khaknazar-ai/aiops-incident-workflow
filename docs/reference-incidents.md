@@ -40,6 +40,8 @@ still have read the original reports during training.
   lines and settings, but a hypothesis must link two entries of a fact list, and most settings
   and log lines are not in that list.
 - One author wrote the summaries and the answers from the linked texts.
+- The workflow was improved on these incidents. For a check on others see
+  [the 15 incidents kept out of development](holdout-incidents.md).
 
 | Category | Incidents |
 | --- | --- |

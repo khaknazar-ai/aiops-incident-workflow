@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from agentops.domain import stable_parameter_hash
+from agentops.holdout_incidents import HOLDOUT_INCIDENTS
 from agentops.persistence import (
     Database,
     EntityNotFound,
@@ -108,6 +109,22 @@ class ScenarioName(StrEnum):
     WEBHOOK_DELAY_GROWS = "ref-webhook-delay-grows"
     SIGNED_OUT_PAGES_TIME_OUT = "ref-signed-out-pages-time-out"
     NOTIFICATIONS_SLOW_AT_PEAK = "ref-notifications-slow-at-peak"
+    # Kept out of development, see agentops.holdout_incidents.
+    NEW_PICTURE_REQUESTS_FAIL = "new-picture-requests-fail"
+    NEW_STATUS_UPDATES_MISSING = "new-status-updates-missing"
+    NEW_RUN_LOGS_HOURS_LATE = "new-run-logs-hours-late"
+    NEW_MASS_MESSAGES_NOT_DELIVERED = "new-mass-messages-not-delivered"
+    NEW_SHARED_CACHE_REFUSES_CLIENTS = "new-shared-cache-refuses-clients"
+    NEW_LOGINS_SLOW_AFTER_PEAK = "new-logins-slow-after-peak"
+    NEW_EVENT_STREAM_REFUSES_LISTENERS = "new-event-stream-refuses-listeners"
+    NEW_BUILDS_FAIL_AT_PARTNER = "new-builds-fail-at-partner"
+    NEW_WEBSITE_BLOCKED_AT_EDGE = "new-website-blocked-at-edge"
+    NEW_LIST_MAIL_NOT_SENT = "new-list-mail-not-sent"
+    NEW_ENRICHED_EVENTS_STOP = "new-enriched-events-stop"
+    NEW_SOME_JOB_SIZES_WAIT = "new-some-job-sizes-wait"
+    NEW_CHAT_SERVERS_DO_NOT_START = "new-chat-servers-do-not-start"
+    NEW_ONE_JOB_GROUP_WAITS = "new-one-job-group-waits"
+    NEW_DATABASE_STOPS_WRITES = "new-database-stops-writes"
 
 
 @dataclass
@@ -392,7 +409,10 @@ def _scenario_seeds() -> dict[ScenarioName, _ScenarioSeed]:
                 )
             },
         ),
-        **{ScenarioName(item.name): _reference_seed(item) for item in REFERENCE_INCIDENTS},
+        **{
+            ScenarioName(item.name): _reference_seed(item)
+            for item in (*REFERENCE_INCIDENTS, *HOLDOUT_INCIDENTS)
+        },
     }
 
 

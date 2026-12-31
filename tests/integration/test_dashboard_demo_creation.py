@@ -187,12 +187,17 @@ def test_form_groups_incidents_from_outage_reports_and_creates_one(client):
     before, grouped = page.split('<optgroup label="Based on public outage reports">')
     grouped = grouped.split("</optgroup>")[0]
     assert re.findall(r'<option value="([^"]+)"', before) == [
-        item.value for item in ScenarioName if not item.value.startswith("ref-")
+        "bad-deployment",
+        "connection-pool-exhaustion",
+        "external-dependency-outage",
+        "queue-backlog",
+        "invalid-configuration",
     ]
     assert re.findall(r'<option value="([^"]+)"', grouped) == [
-        item.value for item in ScenarioName if item.value.startswith("ref-")
+        item.value for item in ScenarioName if item.value.startswith(("ref-", "new-"))
     ]
     assert ">One host stalls</option>" in grouped
+    assert ">Logins slow after peak</option>" in grouped
     fields["scenario"] = "ref-one-host-stalls"
     response = client.post("/dashboard/incidents/new", data=fields, follow_redirects=False)
     assert response.status_code == 303

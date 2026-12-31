@@ -36,9 +36,12 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--seed", type=int, default=20260920)
     evaluate.add_argument(
         "--incidents",
-        choices=("canonical", "reference"),
+        choices=("canonical", "reference", "holdout"),
         default="canonical",
-        help="reference: incidents based on public outage reports (rule, graph or ollama mode)",
+        help=(
+            "reference: 50 incidents based on public outage reports; holdout: 15 more that were "
+            "kept out of development (both: rule, graph or ollama mode)"
+        ),
     )
     evaluate.add_argument("--output", type=Path, required=True)
     demo = commands.add_parser("demo", help="run the deterministic local workflow demo")

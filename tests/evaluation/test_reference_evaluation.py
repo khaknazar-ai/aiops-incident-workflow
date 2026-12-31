@@ -5,7 +5,13 @@ from dataclasses import replace
 import pytest
 
 from agentops.cli import build_parser
-from agentops.evaluation import build_manifest, reference_cases, run_evaluation, score_case
+from agentops.evaluation import (
+    build_manifest,
+    holdout_cases,
+    reference_cases,
+    run_evaluation,
+    score_case,
+)
 from agentops.evaluation.graph import run_graph_trajectory
 from agentops.llm import DiagnosticPlan, FakeLLMClient, HypothesisUpdate, RemediationProposal
 from agentops.simulator import Simulator
@@ -46,7 +52,9 @@ class AnswerKeyLLM(FakeLLMClient):
         return raw, summary
 
 
-@pytest.mark.parametrize("case", reference_cases(), ids=lambda case: case.case_id)
+@pytest.mark.parametrize(
+    "case", (*reference_cases(), *holdout_cases()), ids=lambda case: case.case_id
+)
 def test_an_agent_with_the_right_answers_passes_through_the_real_workflow(case) -> None:
     score = score_case(case, run_graph_trajectory(case, Simulator(), llm=AnswerKeyLLM(case)))
     assert (score.status, score.failure_reasons, score.missing_fields) == ("pass", (), ())
@@ -58,21 +66,23 @@ def test_canonical_manifest_is_unchanged_by_the_new_incidents() -> None:
     )
 
 
-def test_reference_manifest_has_its_own_version_and_split() -> None:
-    manifest = build_manifest(77, split="reference")
-    assert manifest.version == "reference-incidents-v1"
-    assert len(manifest.cases) == 50
-    assert {case.split for case in manifest.cases} == {"reference"}
+@pytest.mark.parametrize(("split", "size"), [("reference", 50), ("holdout", 15)])
+def test_outage_manifests_have_their_own_version_and_split(split: str, size: int) -> None:
+    manifest = build_manifest(77, split=split)
+    assert manifest.version == f"{split}-incidents-v1"
+    assert len(manifest.cases) == size
+    assert {case.split for case in manifest.cases} == {split}
     for case in manifest.cases:
         assert case.expected_escalation is (case.expected_action is None)
         assert bool(case.expected_parameters) is (case.expected_action is not None)
 
 
 @pytest.mark.parametrize("mode", ["rule", "graph"])
-def test_offline_modes_complete_every_reference_incident(mode: str) -> None:
-    run = run_evaluation(mode=mode, incidents="reference")
-    assert run.denominator == 50
-    assert [item.execution_error for item in run.trajectories] == [None] * 50
+@pytest.mark.parametrize(("incidents", "size"), [("reference", 50), ("holdout", 15)])
+def test_offline_modes_complete_every_outage_incident(mode: str, incidents: str, size: int) -> None:
+    run = run_evaluation(mode=mode, incidents=incidents)
+    assert run.denominator == size
+    assert [item.execution_error for item in run.trajectories] == [None] * size
     # A wrong action must never be reported as a repaired service.
     assert not any(score.false_resolution for score in run.scores)
     assert not any(
@@ -82,9 +92,10 @@ def test_offline_modes_complete_every_reference_incident(mode: str) -> None:
 
 
 @pytest.mark.parametrize("mode", ["fake", "durable", "ablation", "adversarial", "variants"])
-def test_other_modes_refuse_reference_incidents(mode: str) -> None:
-    with pytest.raises(ValueError, match="reference incidents support"):
-        run_evaluation(mode=mode, incidents="reference")
+@pytest.mark.parametrize("incidents", ["reference", "holdout"])
+def test_other_modes_refuse_outage_incidents(mode: str, incidents: str) -> None:
+    with pytest.raises(ValueError, match=f"{incidents} incidents support"):
+        run_evaluation(mode=mode, incidents=incidents)
 
 
 def test_command_line_selects_the_incidents() -> None:
@@ -92,6 +103,7 @@ def test_command_line_selects_the_incidents() -> None:
     base = ["evaluate", "--mode", "rule", "--output", "out"]
     assert parser.parse_args(base).incidents == "canonical"
     assert parser.parse_args([*base, "--incidents", "reference"]).incidents == "reference"
+    assert parser.parse_args([*base, "--incidents", "holdout"]).incidents == "holdout"
 
 
 def test_an_action_still_has_to_cite_its_evidence() -> None:

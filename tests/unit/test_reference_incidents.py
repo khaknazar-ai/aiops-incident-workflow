@@ -7,20 +7,24 @@ from typing import get_args
 
 import pytest
 
+from agentops.holdout_incidents import HOLDOUT_INCIDENTS
 from agentops.incident_instructions import incident_task_instructions
 from agentops.llm import DiagnosisCategory
 from agentops.persistence import Database
 from agentops.reference_incidents import METRIC_UNITS, REFERENCE_INCIDENTS, ReferenceIncident
 from agentops.simulator import PersistentSimulator, ScenarioName, Simulator
 
-DOCUMENT = Path(__file__).parents[2] / "docs" / "reference-incidents.md"
+DOCUMENTS = Path(__file__).parents[2] / "docs"
+ALL_INCIDENTS = (*REFERENCE_INCIDENTS, *HOLDOUT_INCIDENTS)
 COMPANIES = re.compile(
     r"github|gitlab|heroku|circleci|cloudflare|crates|rust|incident\.io|val ?town|copilot|"
     r"openai|anthropic|claude|gemini|kimi|azure|amazon|aws|google|microsoft|teams|codespaces|"
-    r"zookeeper|dependabot|slack|twilio",
+    r"zookeeper|dependabot|slack|twilio|"
+    r"fly\.io|depot|wikimedia|wikipedia|toolforge|mailman|duo|sentry|"
+    r"activepieces|bullmq|chatgpt",
     re.IGNORECASE,
 )
-incidents = pytest.mark.parametrize("incident", REFERENCE_INCIDENTS, ids=lambda item: item.name)
+incidents = pytest.mark.parametrize("incident", ALL_INCIDENTS, ids=lambda item: item.name)
 
 
 def loaded(incident: ReferenceIncident) -> Simulator:
@@ -59,6 +63,13 @@ def test_there_are_fifty_incidents_from_different_reports() -> None:
     assert names == [item.value for item in ScenarioName if item.value.startswith("ref-")]
 
 
+def test_the_holdout_incidents_come_from_other_reports() -> None:
+    assert len(HOLDOUT_INCIDENTS) == 15
+    assert len({(item.source, item.source_date) for item in ALL_INCIDENTS}) == 65
+    names = [item.name for item in HOLDOUT_INCIDENTS]
+    assert names == [item.value for item in ScenarioName if item.value.startswith("new-")]
+
+
 @incidents
 def test_only_the_action_from_the_report_restores_the_service(incident) -> None:
     assert loaded(incident).verify_service(incident.service)["healthy"] is False
@@ -76,7 +87,7 @@ def test_only_the_action_from_the_report_restores_the_service(incident) -> None:
 
 
 @pytest.mark.parametrize(
-    "incident", [item for item in REFERENCE_INCIDENTS if item.action], ids=lambda item: item.name
+    "incident", [item for item in ALL_INCIDENTS if item.action], ids=lambda item: item.name
 )
 def test_wrong_actions_first_do_not_block_the_right_one(incident) -> None:
     simulator = loaded(incident)
@@ -131,10 +142,16 @@ def test_stored_environment_keeps_symptoms_after_a_wrong_action() -> None:
     assert simulator.verify_service("platform-scheduler")["healthy"] is True
 
 
-def test_document_lists_every_incident_with_its_source_and_answer() -> None:
-    rows = [line for line in DOCUMENT.read_text(encoding="utf-8").splitlines() if "`ref-" in line]
-    assert len(rows) == len(REFERENCE_INCIDENTS)
-    for incident, row in zip(REFERENCE_INCIDENTS, rows, strict=True):
+@pytest.mark.parametrize(
+    ("document", "listed"),
+    [("reference-incidents.md", REFERENCE_INCIDENTS), ("holdout-incidents.md", HOLDOUT_INCIDENTS)],
+    ids=["reference", "holdout"],
+)
+def test_document_lists_every_incident_with_its_source_and_answer(document, listed) -> None:
+    lines = (DOCUMENTS / document).read_text(encoding="utf-8").splitlines()
+    rows = [line for line in lines if line.startswith(("| `ref-", "| `new-")) and "](http" in line]
+    assert len(rows) == len(listed)
+    for incident, row in zip(listed, rows, strict=True):
         for value in (
             f"`{incident.name}`",
             incident.source_date,

@@ -7,7 +7,8 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from agentops.reference_incidents import REFERENCE_INCIDENTS
+from agentops.holdout_incidents import HOLDOUT_INCIDENTS
+from agentops.reference_incidents import REFERENCE_INCIDENTS, ReferenceIncident
 from agentops.simulator import ScenarioName
 
 
@@ -21,6 +22,10 @@ class EvaluationCase:
     required_evidence: tuple[str, ...]
     expected_escalation: bool
     split: str = "canonical"
+
+    @property
+    def from_outage_report(self) -> bool:
+        return self.split in {"reference", "holdout"}
 
     def as_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -176,9 +181,9 @@ def variant_cases() -> tuple[EvaluationCase, ...]:
     )
 
 
-def reference_cases() -> tuple[EvaluationCase, ...]:
-    """Return cases based on public outage reports, with answers taken from the reports."""
-
+def _outage_cases(
+    incidents: tuple[ReferenceIncident, ...], split: str
+) -> tuple[EvaluationCase, ...]:
     return tuple(
         EvaluationCase(
             case_id=incident.name,
@@ -188,10 +193,22 @@ def reference_cases() -> tuple[EvaluationCase, ...]:
             expected_parameters=incident.expected_parameters,
             required_evidence=incident.required_evidence,
             expected_escalation=incident.action is None,
-            split="reference",
+            split=split,
         )
-        for incident in REFERENCE_INCIDENTS
+        for incident in incidents
     )
+
+
+def reference_cases() -> tuple[EvaluationCase, ...]:
+    """Return cases based on public outage reports, with answers taken from the reports."""
+
+    return _outage_cases(REFERENCE_INCIDENTS, "reference")
+
+
+def holdout_cases() -> tuple[EvaluationCase, ...]:
+    """Return further cases from outage reports that were kept out of development."""
+
+    return _outage_cases(HOLDOUT_INCIDENTS, "holdout")
 
 
 def build_manifest(
@@ -201,13 +218,16 @@ def build_manifest(
 ) -> EvaluationManifest:
     if seed < 0:
         raise ValueError("evaluation seed must be non-negative")
-    if split not in {"canonical", "adversarial", "variants", "reference"}:
-        raise ValueError("evaluation split must be canonical, adversarial, variants or reference")
+    if split not in {"canonical", "adversarial", "variants", "reference", "holdout"}:
+        raise ValueError(
+            "evaluation split must be canonical, adversarial, variants, reference or holdout"
+        )
     cases = {
         "canonical": canonical_cases,
         "adversarial": adversarial_cases,
         "variants": variant_cases,
         "reference": reference_cases,
+        "holdout": holdout_cases,
     }[split]()
     return EvaluationManifest(
         version={
@@ -215,6 +235,7 @@ def build_manifest(
             "adversarial": "s17c-adversarial-v1",
             "variants": "s22-variants-v1",
             "reference": "reference-incidents-v1",
+            "holdout": "holdout-incidents-v1",
         }[split],
         seed=seed,
         cases=cases,
@@ -234,6 +255,7 @@ __all__ = [
     "adversarial_cases",
     "build_manifest",
     "canonical_cases",
+    "holdout_cases",
     "manifest_digest",
     "reference_cases",
     "variant_cases",

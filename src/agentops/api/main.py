@@ -1711,8 +1711,8 @@ def create_app(
                 f"{' selected' if scenario.value == values.get('scenario') else ''}>"
                 f"{html.escape(label.replace('-', ' ').capitalize())}</option>"
                 for scenario in ScenarioName
-                if (label := scenario.value.removeprefix("ref-"))
-                and scenario.value.startswith("ref-") is reference
+                if (label := scenario.value.removeprefix("ref-").removeprefix("new-"))
+                and scenario.value.startswith(("ref-", "new-")) is reference
             )
 
         options = (

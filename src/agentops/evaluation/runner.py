@@ -80,7 +80,7 @@ def run_evaluation(
         "ollama",
     ] = "fake",
     seed: int = 20260920,
-    incidents: Literal["canonical", "reference"] = "canonical",
+    incidents: Literal["canonical", "reference", "holdout"] = "canonical",
 ) -> EvaluationRun:
     if mode not in {
         "fake",
@@ -96,10 +96,10 @@ def run_evaluation(
             "evaluator supports fake, rule, graph, durable, ablation, adversarial, variants "
             "or ollama mode"
         )
-    if incidents not in {"canonical", "reference"}:
-        raise ValueError("incidents must be canonical or reference")
-    if incidents == "reference" and mode not in {"rule", "graph", "ollama"}:
-        raise ValueError("reference incidents support rule, graph or ollama mode")
+    if incidents not in {"canonical", "reference", "holdout"}:
+        raise ValueError("incidents must be canonical, reference or holdout")
+    if incidents != "canonical" and mode not in {"rule", "graph", "ollama"}:
+        raise ValueError(f"{incidents} incidents support rule, graph or ollama mode")
     source_revision = working_tree_revision()
     split = mode if mode in {"adversarial", "variants"} else incidents
     manifest = build_manifest(seed, split=split)

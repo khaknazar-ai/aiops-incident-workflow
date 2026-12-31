@@ -34,7 +34,7 @@ def case_metrics(case: EvaluationCase, trajectory: EvaluationTrajectory) -> dict
     required = set(case.required_evidence)
     relevant = required | (
         REFERENCE_OPTIONAL_READS
-        if case.split == "reference"
+        if case.from_outage_report
         else OPTIONAL_READS.get(case.scenario, set())
     )
     if case.expected_action:
