@@ -749,6 +749,7 @@ def test_completed_invalid_hypothesis_response_continues_reads_then_escalates():
     runtime.database = None
     runtime._advance = lambda state: state.get("step_count", 0) + 1
     runtime._hypothesis_context = lambda state: ([], [])
+    runtime.model_config = ModelConfig()
     runtime._llm_attempts = 7
     runtime._durable_llm_calls = 6
 

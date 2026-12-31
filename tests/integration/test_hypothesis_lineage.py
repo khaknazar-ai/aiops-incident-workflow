@@ -317,7 +317,7 @@ def test_invalid_model_update_and_raw_canaries_never_reach_checkpoints_or_projec
                 session.query(RunJournalRow)
                 .filter_by(kind="llm", name="hypothesis_update", phase="failed")
                 .count()
-                == 4  # One rejected answer after each of the four planned reads.
+                == 5  # One after each of the four planned reads, plus one second try.
             )
             assert session.query(SimulationReceiptRow).count() == 0
         assert CANARY not in caplog.text

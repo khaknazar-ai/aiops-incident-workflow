@@ -87,18 +87,18 @@ runs used the evaluation path of `evaluate --mode ollama --incidents reference`:
 
 | Model | Passed | Correct diagnosis (43 possible) | Correct action (15 needed) | Wrong action proposed | Stopped by an invalid answer | Seconds per case |
 | --- | --- | --- | --- | --- | --- | --- |
-| `qwen3.8:27b-q4_K_M`, temperature 0 | 36 | 36 | 13 | 2 | 8 | 50 |
-| `qwen4:35b-a3b-q4_K_M`, temperature 0 | 22 | 32 | 7 | 3 | 19 | 18 |
-| `qwen3.5:9b-q4_K_M`, temperature 0 | 11 | 24 | 3 | 5 | 10 | 20 |
-| `qwen3.5:9b-q4_K_M`, temperature 1.0 | 11 | 29 | 7 | 6 | 14 | 18 |
+| `qwen3.8:27b-q4_K_M`, temperature 0 | 44 | 42 | 14 | 1 | 1 | 52 |
+| `qwen4:35b-a3b-q4_K_M`, temperature 0 | 27 | 34 | 9 | 6 | 6 | 21 |
+| `qwen3.5:9b-q4_K_M`, temperature 0 | 13 | 28 | 4 | 6 | 6 | 20 |
+| `qwen3.5:9b-q4_K_M`, temperature 1.0 | 14 | 25 | 4 | 7 | 11 | 18 |
 
 The 27B model passed clearly more cases than the others. No model is accurate enough to act without
 a person's approval: the wrong actions were carried out in the simulator because every approval was
 given automatically. All of them failed verification and were escalated, and none bypassed the
 approval step. A run stopped by an invalid answer ends with a person and without an action.
 
-An earlier comparison passed 23, 12, 11 and 8 cases in the same order. Two workflow faults were fixed
-after it:
+The first comparison passed 23, 12, 11 and 8 cases in the same order. Three changes to the workflow
+followed:
 
 - The options of the proposal answer listed their keys in a different order: an action started with
   `tool_name`, an escalation with `action_type`. A model that writes keys in the given order could
@@ -106,15 +106,25 @@ after it:
   changed 0 of 33 correct rollbacks to 11 of 11.
 - The plan is chosen before any evidence is read. If the investigation blames a release and the
   deployment history was not read, the workflow now reads it before the proposal, if the
-  limits allow. Without the history it does not offer a rollback.
+  limits allow. Without the history it does not offer a rollback. After these two changes the models
+  passed 36, 22, 11 and 11 cases.
+- If the last answer about the cause breaks a rule, for example names a healthy status as the cause,
+  the model gets a fixed note about the rule and answers once more. Before, the run stopped there.
+  The rules did not change. The 27B model used this in 8 incidents and passed 7 of them; the 35B
+  model used it in 19 and passed 6. In the two 9B runs, 17 of 22 second answers were invalid again
+  and 1 incident passed.
 
 Limits:
 
-- The faults were found on the 12 incidents caused by a release, and most of the gain is there. On the
-  other 38 incidents the results changed from 23 to 24 (27B), 12 to 16 (35B), 10 to 11 and 8 to 8 (9B).
-  On these 38 alone the lead of 27B over 35B (24 to 16) is not certain.
+- The faults were found on these same 50 incidents, so the results on new incidents may be lower.
+- A second answer lets a run continue that used to stop, so it can also end in a wrong action. This
+  happened after 2 second answers of the 35B model and 3 of the 9B model, never with 27B. The total
+  of wrong actions went from 3 to 6 (35B), 5 to 6 and 6 to 7 (9B), and from 2 to 1 (27B).
+- Each variant ran once per comparison, so not every difference comes from the changes. One of the
+  8 cases gained by the 27B model in the last step did not use a second answer. For 35B and 9B the
+  gain of the last step is within what repeated runs can differ by.
 - The correct result is to escalate in 35 of the 50 incidents.
-- Each run was allowed 600 s instead of the default 90 s; the slowest took 70 s.
+- Each run was allowed 600 s instead of the default 90 s; the slowest took 69 s.
 - Repeated runs can differ even at temperature 0, so small differences are not meaningful.
 
 ## Tests
@@ -133,7 +143,7 @@ PostgreSQL database in `AGENTOPS_TEST_POSTGRES_URL`, 27 tests are skipped.
 
 | Check | Result | Scope |
 | --- | --- | --- |
-| Automated tests | 1047 passed | Full suite on Windows with a disposable PostgreSQL 16 database |
+| Automated tests | 1083 passed | Full suite on Windows with a disposable PostgreSQL 16 database |
 | Offline evaluation | 5 / 5 cases passed | Deterministic simulator; no Ollama calls |
 | Offline evaluation, real-outage incidents | 8 / 50 cases passed | Fixed keyword rules written for the five basic scenarios; no Ollama calls |
 | Ollama investigation, earlier revision | 16.656 s active, 9 model calls | One Qwen 3.5 9B configuration-fault case; safe escalation |

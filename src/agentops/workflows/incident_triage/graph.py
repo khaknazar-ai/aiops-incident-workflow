@@ -59,6 +59,7 @@ from agentops.llm import (
     ToolDecision,
     TriageDecision,
     build_prompt_messages,
+    correction_message,
 )
 from agentops.model_identity import model_configuration_identity
 from agentops.observability.audit import durable_payload
@@ -119,6 +120,8 @@ _FOLLOW_UP_READ_STEPS = 3
 _ACTION_PATH_STEPS = 6
 # Model calls still needed after that read: update hypotheses, propose, review.
 _FOLLOW_UP_MODEL_CALLS = 3
+# Answers needed for a second last answer: that answer, propose, review.
+_CORRECTION_MODEL_CALLS = 3
 
 
 def _observed_stable_rollback_targets(observations: object, service: object) -> set[str]:
@@ -414,7 +417,7 @@ class IncidentTriageRuntime:
             # provider/transport error text before it reaches that boundary too.
             if isinstance(exc, LLMProviderError):
                 raise LLMProviderError(
-                    safe_error(exc), exc.public_message, attempts=exc.attempts
+                    safe_error(exc), exc.public_message, attempts=exc.attempts, rule=exc.rule
                 ) from None
             if isinstance(exc, TimeoutError):
                 raise TimeoutError("Workflow boundary timed out") from None
@@ -1568,6 +1571,17 @@ class IncidentTriageRuntime:
             HypothesisSnapshot.model_validate(item) for item in state.get("hypotheses", [])
         ], observations
 
+    def _can_correct_last_answer(self, state: IncidentAgentState) -> bool:
+        """Only the last answer gets a second try: a later read replaces an earlier one."""
+        used = max(state.get("llm_call_count", 0), self._llm_attempts, self._durable_llm_calls)
+        return (
+            not state.get("final_outcome")
+            and state.get("current_plan_index", 0) >= len(state.get("diagnostic_plan", []))
+            and state.get("max_llm_calls", 0) - used
+            >= _CORRECTION_MODEL_CALLS * (self.model_config.max_retries + 1)
+            and not self._active_budget_exceeded()
+        )
+
     def _rejected_hypothesis_update(
         self,
         state: IncidentAgentState,
@@ -1651,15 +1665,29 @@ class IncidentTriageRuntime:
                     ],
                 },
             )
-            try:
-                result = self._generate("hypothesis_update", messages, HypothesisUpdate, state)
-            except LLMProviderError as exc:
-                # Journal propagation normalizes provider subclasses to this base
-                # type. Recover only an invalid output after one completed call;
-                # transport, metadata, and configuration failures remain terminal.
-                if exc.code != "LLMOutputInvalid" or exc.attempts != 1:
-                    raise
-                return self._rejected_hypothesis_update(state, step, previous, exc)
+            result = None
+            rejection: LLMProviderError | None = None
+            while result is None:
+                try:
+                    result = self._generate("hypothesis_update", messages, HypothesisUpdate, state)
+                except WorkflowBudgetExceeded:
+                    if rejection is None:
+                        raise
+                    return self._rejected_hypothesis_update(state, step, previous, rejection)
+                except LLMProviderError as exc:
+                    # Journal propagation normalizes provider subclasses to this base
+                    # type. Recover only an invalid output after one completed call;
+                    # transport, metadata, and configuration failures remain terminal.
+                    if rejection is not None:
+                        # The second try failed too. End as without it and keep the
+                        # evidence; the journal has the real reason of the second call.
+                        return self._rejected_hypothesis_update(state, step, previous, rejection)
+                    if exc.code != "LLMOutputInvalid" or exc.attempts != 1:
+                        raise
+                    if not self._can_correct_last_answer(state):
+                        return self._rejected_hypothesis_update(state, step, previous, exc)
+                    rejection = exc
+                    messages = [*messages, correction_message(exc.rule)]
             if self.database is not None:
                 with self.database.session() as session:
                     self._renew_lease(session)

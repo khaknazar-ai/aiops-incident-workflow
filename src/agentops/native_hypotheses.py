@@ -183,20 +183,34 @@ class HypothesisProjection:
 
     def project(self, decision: NativeHypothesisUpdate) -> HypothesisUpdate:
         if len(decision.diagnosis_evidence_refs) != len(set(decision.diagnosis_evidence_refs)):
-            raise LLMOutputError("diagnosis evidence references must be unique")
+            raise LLMOutputError(
+                "diagnosis evidence references must be unique",
+                rule="diagnosis_evidence_unavailable",
+            )
         if set(decision.diagnosis_evidence_refs) - self.observed_tools:
-            raise LLMOutputError("diagnosis references an unavailable observed tool")
+            raise LLMOutputError(
+                "diagnosis references an unavailable observed tool",
+                rule="diagnosis_evidence_unavailable",
+            )
         if decision.diagnosis_index is None and decision.diagnosis_evidence_refs:
-            raise LLMOutputError("diagnosis evidence requires a selected diagnosis")
+            raise LLMOutputError(
+                "diagnosis evidence requires a selected diagnosis",
+                rule="evidence_without_diagnosis",
+            )
         if decision.diagnosis_index is not None and not decision.diagnosis_evidence_refs:
-            raise LLMOutputError("selected diagnosis requires observed evidence references")
+            raise LLMOutputError(
+                "selected diagnosis requires observed evidence references",
+                rule="diagnosis_without_evidence",
+            )
         proposals, evidence = [], []
         for item in decision.hypotheses:
             if item.cause_fact not in self.facts or item.effect_fact not in self.facts:
                 raise LLMOutputError("hypothesis selected an unavailable fact reference")
             cause, effect = self.facts[item.cause_fact], self.facts[item.effect_fact]
             if cause.id == effect.id:
-                raise LLMOutputError("hypothesis requires distinct observed facts")
+                raise LLMOutputError(
+                    "hypothesis requires distinct observed facts", rule="same_fact"
+                )
             if (
                 item.relation == "may_explain"
                 and item.status in {"proposed", "supported"}
@@ -204,7 +218,8 @@ class HypothesisProjection:
                 and _is_non_degraded_status(effect)
             ):
                 raise LLMOutputError(
-                    "supporting may_explain requires a degraded observed status effect"
+                    "supporting may_explain requires a degraded observed status effect",
+                    rule="non_degraded_effect",
                 )
             if (
                 item.relation == "may_explain"
@@ -213,7 +228,8 @@ class HypothesisProjection:
                 and _is_non_degraded_status(cause)
             ):
                 raise LLMOutputError(
-                    "supporting may_explain cannot use a non-degraded status as its cause"
+                    "supporting may_explain cannot use a non-degraded status as its cause",
+                    rule="non_degraded_cause",
                 )
             if (
                 item.relation == "may_explain"
@@ -222,7 +238,8 @@ class HypothesisProjection:
                 and cause.label == "Inventory API target fingerprint"
             ):
                 raise LLMOutputError(
-                    "opaque configuration fingerprint cannot establish causal support"
+                    "opaque configuration fingerprint cannot establish causal support",
+                    rule="opaque_fingerprint_cause",
                 )
             if item.existing is not None and item.existing not in self.previous:
                 raise LLMOutputError("hypothesis selected an unavailable prior reference")
@@ -232,7 +249,9 @@ class HypothesisProjection:
                 or (item.status == "supported" and item.evidence_polarity != "supporting")
                 or (item.status == "contradicted" and item.evidence_polarity != "contradicting")
             ):
-                raise LLMOutputError("hypothesis status and evidence polarity disagree")
+                raise LLMOutputError(
+                    "hypothesis status and evidence polarity disagree", rule="status_polarity"
+                )
             owners = sorted({cause.observation_id, effect.observation_id}, key=str)
             tools = sorted({self.observations[str(owner)]["tool_name"] for owner in owners})
             evidence.append(tools)
@@ -263,9 +282,15 @@ class HypothesisProjection:
         if decision.diagnosis_index is not None:
             index = decision.diagnosis_index
             if index >= len(proposals):
-                raise LLMOutputError("diagnosis selected an unavailable hypothesis")
+                raise LLMOutputError(
+                    "diagnosis selected an unavailable hypothesis",
+                    rule="diagnosis_index_unavailable",
+                )
             if sum(item.category == proposals[index].category for item in proposals) != 1:
-                raise LLMOutputError("diagnosis category is ambiguous between returned hypotheses")
+                raise LLMOutputError(
+                    "diagnosis category is ambiguous between returned hypotheses",
+                    rule="diagnosis_category_ambiguous",
+                )
             diagnosis = DiagnosisAssessment(
                 category=proposals[index].category,
                 summary="",

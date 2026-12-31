@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from agentops.incident_instructions import incident_task_instructions, native_response_schema
 from agentops.llm import (
+    ANSWER_RULES,
     DiagnosticPlan,
     HypothesisUpdate,
     LLMConfigurationError,
@@ -138,7 +139,7 @@ class LocalOllamaTransport:
 class OllamaClient:
     """One physical inference per call, with locally installed model digest pinning."""
 
-    CONTRACT = "ollama-chat-v13-uniform-proposal-keys"
+    CONTRACT = "ollama-chat-v14-one-hypothesis-correction"
     MAX_REQUEST_BYTES = 131_072
 
     def __init__(
@@ -188,6 +189,7 @@ class OllamaClient:
                 self.think,
                 hashlib.sha256(json.dumps(instructions).encode()).hexdigest(),
                 hashlib.sha256(INSTRUCTIONS.encode()).hexdigest(),
+                hashlib.sha256(json.dumps(ANSWER_RULES).encode()).hexdigest(),
             ],
             separators=(",", ":"),
         )
@@ -226,7 +228,8 @@ class OllamaClient:
             # The domain DTO instructions require UUID/id/version fields absent
             # from this schema. INSTRUCTIONS includes the diagnosis/safety rules
             # for the native vocabulary; do not give the model two wire contracts.
-            system_parts = [INSTRUCTIONS]
+            # A later system message is the workflow's own fixed correction; keep it.
+            system_parts = [INSTRUCTIONS, *system_parts[1:]]
         else:
             system_parts.append(incident_task_instructions(task))
         system_parts += [

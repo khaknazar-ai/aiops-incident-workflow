@@ -30,12 +30,54 @@ class ModelConfig(BaseModel):
     base_url: str | None = None
 
 
+# Fixed corrections for a second answer. They repeat rules the model already had.
+ANSWER_RULES = {
+    "evidence_without_diagnosis": (
+        "diagnosis_evidence_refs must be [] when diagnosis_index is null."
+    ),
+    "diagnosis_without_evidence": (
+        "a non-null diagnosis_index needs at least one entry in diagnosis_evidence_refs."
+    ),
+    "diagnosis_evidence_unavailable": (
+        "diagnosis_evidence_refs may only list observed tool names, each at most once."
+    ),
+    "diagnosis_index_unavailable": (
+        "diagnosis_index must be null or the zero-based index of a returned hypothesis."
+    ),
+    "diagnosis_category_ambiguous": (
+        "the category of the selected diagnosis may occur only once among returned hypotheses."
+    ),
+    "same_fact": "cause_fact and effect_fact must be two different facts.",
+    "non_degraded_effect": (
+        "a proposed or supported may_explain link with supporting polarity cannot use a status "
+        "fact that shows no degradation (healthy, up, stable, active, unknown or a running "
+        "worker) as effect_fact."
+    ),
+    "non_degraded_cause": (
+        "a proposed or supported may_explain link with supporting polarity cannot use a status "
+        "fact that shows no degradation (healthy, up, stable, active, unknown or a running "
+        "worker) as cause_fact."
+    ),
+    "opaque_fingerprint_cause": (
+        "a target fingerprint cannot be the cause_fact of a supporting may_explain link."
+    ),
+    "status_polarity": (
+        "supported needs supporting polarity, contradicted needs contradicting polarity, and only "
+        "an existing hypothesis can be retracted."
+    ),
+}
+
+
 class LLMProviderError(RuntimeError):
     """Typed provider boundary failure that must block the workflow safely."""
 
-    def __init__(self, code: str, message: str, *, attempts: int = 0) -> None:
+    def __init__(
+        self, code: str, message: str, *, attempts: int = 0, rule: str | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
+        # Which fixed answer rule was broken; never provider-controlled text.
+        self.rule = rule if rule in ANSWER_RULES else None
         # Physical provider-boundary calls made before this error.
         self.attempts = max(0, attempts)
 
@@ -68,8 +110,8 @@ class LLMUnavailableError(LLMProviderError):
 
 
 class LLMOutputError(LLMProviderError):
-    def __init__(self, message: str = "LLM output is invalid") -> None:
-        super().__init__("LLMOutputInvalid", message)
+    def __init__(self, message: str = "LLM output is invalid", *, rule: str | None = None) -> None:
+        super().__init__("LLMOutputInvalid", message, rule=rule)
 
 
 class LLMRefusalError(LLMProviderError):
@@ -1071,6 +1113,20 @@ def _contains_forbidden_context_key(value: Any) -> bool:
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return any(_contains_forbidden_context_key(item) for item in value)
     return False
+
+
+def correction_message(rule: str | None) -> Message:
+    """Ask for a second answer; the text is fixed and never quotes the rejected one."""
+
+    broken = ANSWER_RULES.get(rule or "", "the answer must match the schema and every rule above.")
+    return Message(
+        role="system",
+        content=(
+            "Your previous answer to this request was rejected and discarded. Broken rule: "
+            f"{broken} Answer the whole request again and follow every rule. Do not add a claim "
+            "that the observed facts do not support."
+        ),
+    )
 
 
 def _last_json_payload(messages: Sequence[Message]) -> dict[str, Any]:
